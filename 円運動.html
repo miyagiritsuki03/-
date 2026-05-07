@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>円運動を続ける条件</title>
+    <style>
+        body { font-family: sans-serif; background: #121212; color: #e0e0e0; display: flex; flex-direction: column; align-items: center; padding: 20px; }
+        .container { background: #1e1e1e; padding: 25px; border-radius: 15px; box-shadow: 0 10px 40px rgba(0,0,0,0.6); width: 880px; display: flex; gap: 20px; border: 1px solid #333; }
+        .sim-area { flex: 1; }
+        .control-panel { width: 340px; background: #2d2d2d; padding: 15px; border-radius: 10px; display: flex; flex-direction: column; gap: 12px; border: 1px solid #444; overflow-y: auto; max-height: 85vh; }
+        canvas { background: #ffffff; border-radius: 8px; display: block; border: 2px solid #ccc; }
+        .stats { font-family: monospace; font-size: 1.1em; background: #000; padding: 12px; border-radius: 5px; color: #0f0; margin-bottom: 10px; border: 1px solid #0f0; }
+        .checkbox-group { display: flex; flex-direction: column; gap: 6px; background: #3d3d3d; padding: 10px; border-radius: 5px; border: 1px solid #555; }
+        .checkbox-item { display: flex; align-items: center; gap: 8px; font-size: 0.75em; cursor: pointer; }
+        .color-label { width: 12px; height: 12px; border-radius: 2px; display: inline-block; flex-shrink: 0; }
+        .btn-group { display: flex; gap: 10px; }
+        button { flex: 1; padding: 12px; border-radius: 5px; border: none; font-weight: bold; cursor: pointer; color: white; font-size: 1.0em; transition: 0.2s; }
+        #startBtn { background: #27ae60; }
+        #startBtn.stop { background: #c0392b; }
+        #resetBtn { background: #7f8c8d; }
+        .control-group { display: flex; flex-direction: column; gap: 5px; }
+        input[type="range"] { width: 100%; cursor: pointer; }
+        label { font-size: 0.8em; font-weight: bold; color: #bbb; }
+        .formula { font-style: italic; color: #2ecc71; font-weight: bold; }
+        hr { width: 100%; border: 0; border-top: 1px solid #666; margin: 4px 0; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="sim-area">
+        <h2 style="margin:0 0 15px 0; font-size: 1.6em;">円運動を続ける条件</h2>
+        <div class="stats">
+            <div>速度 v: <span id="vStat">0.0</span> m/s | 角度 θ: <span id="degStat">0</span>°</div>
+        </div>
+        <canvas id="simCanvas" width="500" height="500"></canvas>
+    </div>
+
+    <div class="control-panel">
+        <div class="control-group">
+            <label>拘束条件</label>
+            <select id="typeSelect" style="padding:5px; border-radius:3px;">
+                <option value="rod">① 棒 (Rod)</option>
+                <option value="string">② 糸 (String)</option>
+            </select>
+        </div>
+
+        <div class="control-group">
+            <label>初速度 v₀ (係数): <span id="v0Val" class="formula">√4.00gl</span></label>
+            <input type="range" id="v0Slider" min="1" max="9" step="0.1" value="4.0">
+        </div>
+
+        <div class="control-group">
+            <label>物体質量 m: <span id="mVal" class="formula">1.0</span> kg</label>
+            <input type="range" id="mSlider" min="0.1" max="5.0" step="0.1" value="1.0">
+        </div>
+
+        <div class="checkbox-group">
+            <label style="font-size: 0.8em; font-weight: bold; color: #fff;">基本ベクトル</label>
+            <label class="checkbox-item"><input type="checkbox" id="showGravity" checked> <span class="color-label" style="background:#2ecc71"></span> 重力 mg</label>
+            <label class="checkbox-item"><input type="checkbox" id="showDrag" checked> <span class="color-label" style="background:blue; border:1px solid #fff;"></span> 抗力 F (青:中心向 / 赤:外向)</label>
+            <label class="checkbox-item"><input type="checkbox" id="showNet" checked> <span class="color-label" style="background:black"></span> 合力 (mg + F)</label>
+            <hr>
+            <label style="font-size: 0.8em; font-weight: bold; color: #fff;">重力の分解（最前面）</label>
+            <label class="checkbox-item"><input type="checkbox" id="showGIn"> <span class="color-label" style="border: 1px dashed #2ecc71; background:none;"></span> 重力の中心方向成分</label>
+            <label class="checkbox-item"><input type="checkbox" id="showGTan"> <span class="color-label" style="border: 1px dashed #ff8800; background:none;"></span> 重力の接線方向成分</label>
+            <hr>
+            <label style="font-size: 0.8em; font-weight: bold; color: #fff;">合力の分解</label>
+            <label class="checkbox-item"><input type="checkbox" id="showRadial" checked> <span class="color-label" style="background:#00d9ff"></span> 合力の中心成分 (向心力)</label>
+            <label class="checkbox-item"><input type="checkbox" id="showTangent" checked> <span class="color-label" style="background:#ffcc00"></span> 合力の接線成分 (加速・減速)</label>
+        </div>
+
+        <div class="btn-group">
+            <button id="startBtn">発射</button>
+            <button id="resetBtn">リセット</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('simCanvas');
+    const ctx = canvas.getContext('2d');
+    const v0Slider = document.getElementById('v0Slider');
+    const mSlider = document.getElementById('mSlider');
+    const typeSelect = document.getElementById('typeSelect');
+    const startBtn = document.getElementById('startBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    
+    const g = 9.8;
+    let m = 1.0;
+    const L = 160; 
+    const dt = 0.016;
+    const cx = canvas.width / 2;
+    const cy = 250;
+
+    let theta = 0, omega = 0, isRunning = false, isFalling = false, fallPos, fallVel;
+
+    function resetSim() {
+        theta = 0; omega = 0;
+        isRunning = false; isFalling = false;
+        startBtn.innerText = "発射";
+        startBtn.classList.remove("stop");
+        updateStats(0, 0);
+        draw();
+    }
+
+    function toggleSim() {
+        if (!isRunning && theta === 0) {
+            m = parseFloat(mSlider.value);
+            const v0Sq = parseFloat(v0Slider.value);
+            const v0 = Math.sqrt(v0Sq * g * L);
+            omega = v0 / L;
+            isRunning = true;
+            startBtn.innerText = "ストップ";
+            startBtn.classList.add("stop");
+        } else {
+            isRunning = !isRunning;
+            startBtn.innerText = isRunning ? "ストップ" : "再開";
+            if (isRunning) startBtn.classList.add("stop");
+            else startBtn.classList.remove("stop");
+        }
+    }
+
+    function drawArrow(x, y, vx, vy, color, width = 3, dashed = false) {
+        const scale = 2.0;
+        const dx = vx * scale;
+        const dy = vy * scale;
+        if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
+
+        ctx.save();
+        if (dashed) ctx.setLineDash([4, 2]);
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + dx, y + dy);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.stroke();
+        ctx.restore();
+
+        const head = 8;
+        const a = Math.atan2(dy, dx);
+        ctx.beginPath();
+        ctx.moveTo(x + dx, y + dy);
+        ctx.lineTo(x + dx - head * Math.cos(a - Math.PI/7), y + dy - head * Math.sin(a - Math.PI/7));
+        ctx.lineTo(x + dx - head * Math.cos(a + Math.PI/7), y + dy - head * Math.sin(a + Math.PI/7));
+        ctx.closePath();
+        ctx.fillStyle = color; ctx.fill();
+    }
+
+    function updateStats(v, angle) {
+        document.getElementById('vStat').innerText = Math.abs(v/10).toFixed(2);
+        let deg = Math.round(angle * 180 / Math.PI) % 360;
+        if (deg < 0) deg += 360;
+        document.getElementById('degStat').innerText = deg;
+    }
+
+    function update() {
+        if (!isRunning) return;
+        m = parseFloat(mSlider.value);
+        if (!isFalling) {
+            let alpha = -(g / L) * Math.sin(theta);
+            omega += alpha * dt;
+            theta += omega * dt;
+            let v = omega * L;
+            let force = (m * v * v / L) + (m * g * Math.cos(theta));
+            updateStats(v, theta);
+            if (typeSelect.value === 'string' && force <= 0) {
+                isFalling = true;
+                fallPos = { x: cx + L * Math.sin(theta), y: cy + L * Math.cos(theta) };
+                fallVel = { x: v * Math.cos(theta), y: -v * Math.sin(theta) };
+            }
+        } else {
+            fallVel.y += g * 60 * dt; 
+            fallPos.x += fallVel.x * dt;
+            fallPos.y += fallVel.y * dt;
+            if (fallPos.y > canvas.height + 50) {
+                isRunning = false;
+                startBtn.innerText = "発射";
+                startBtn.classList.remove("stop");
+            }
+        }
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        
+        ctx.beginPath();
+        ctx.arc(cx, cy, L, 0, Math.PI * 2);
+        ctx.strokeStyle = '#ddd';
+        ctx.setLineDash([5, 5]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        let x, y;
+        if (!isFalling) {
+            x = cx + L * Math.sin(theta);
+            y = cy + L * Math.cos(theta);
+            
+            ctx.beginPath();
+            ctx.moveTo(cx, cy);
+            ctx.lineTo(x, y);
+            ctx.strokeStyle = '#bbb';
+            ctx.lineWidth = (typeSelect.value === 'rod') ? 4 : 1;
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.arc(x, y, 10 + m * 5, 0, Math.PI * 2); 
+            ctx.strokeStyle = '#3498db';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
+            ctx.fill();
+
+            let v = omega * L;
+            let forceMag = (m * v * v / L) + (m * g * Math.cos(theta));
+            let fVec = { x: -forceMag * Math.sin(theta), y: -forceMag * Math.cos(theta) };
+            let gVec = { x: 0, y: m * g };
+            let netVec = { x: fVec.x + gVec.x, y: fVec.y + gVec.y };
+            let ur = { x: -Math.sin(theta), y: -Math.cos(theta) }; 
+            let ut = { x: Math.cos(theta), y: -Math.sin(theta) }; 
+
+            if (document.getElementById('showGravity').checked) drawArrow(x, y, gVec.x, gVec.y, '#2ecc71', 2);
+            if (document.getElementById('showDrag').checked) drawArrow(x, y, fVec.x, fVec.y, (forceMag>=0?'blue':'#ff1111'), 4);
+            if (document.getElementById('showNet').checked) drawArrow(x, y, netVec.x, netVec.y, '#000', 2);
+            if (document.getElementById('showRadial').checked) drawArrow(x, y, ur.x*(netVec.x*ur.x+netVec.y*ur.y), ur.y*(netVec.x*ur.x+netVec.y*ur.y), '#00d9ff', 2);
+            if (document.getElementById('showTangent').checked) drawArrow(x, y, ut.x*(netVec.x*ut.x+netVec.y*ut.y), ut.y*(netVec.x*ut.x+netVec.y*ut.y), '#ffcc00', 2);
+
+            // 重力の分解成分を最前面に描画（通常の細い点線に戻しました）
+            if (document.getElementById('showGIn').checked) {
+                drawArrow(x, y, ur.x*(gVec.x*ur.x+gVec.y*ur.y), ur.y*(gVec.x*ur.x+gVec.y*ur.y), '#2ecc71', 2, true);
+            }
+            if (document.getElementById('showGTan').checked) {
+                drawArrow(x, y, ut.x*(gVec.x*ut.x+gVec.y*ut.y), ut.y*(gVec.x*ut.x+gVec.y*ut.y), '#ff8800', 1.5, true);
+            }
+
+        } else {
+            x = fallPos.x; y = fallPos.y;
+            ctx.beginPath();
+            ctx.arc(x, y, 10 + m * 5, 0, Math.PI * 2); 
+            ctx.strokeStyle = '#e74c3c';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            if (document.getElementById('showGravity').checked) drawArrow(x, y, 0, m * g, '#2ecc71', 2);
+        }
+        
+        ctx.fillStyle = '#333';
+        ctx.beginPath(); ctx.arc(cx, cy, 6, 0, Math.PI*2); ctx.fill();
+    }
+
+    function loop() { update(); draw(); requestAnimationFrame(loop); }
+
+    v0Slider.oninput = () => { document.getElementById('v0Val').innerText = "√" + parseFloat(v0Slider.value).toFixed(2) + "gl"; };
+    mSlider.oninput = () => { document.getElementById('mVal').innerText = parseFloat(mSlider.value).toFixed(1); };
+    startBtn.onclick = toggleSim;
+    resetBtn.onclick = resetSim;
+    resetSim();
+    loop();
+</script>
+</body>
+</html>
